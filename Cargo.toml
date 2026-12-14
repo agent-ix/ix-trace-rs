@@ -1,6 +1,6 @@
 [package]
 name = "ix-trace-rs"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.98.1"
 description = "Compile-checked #[trace(...)] and #[implements(...)] markers and the argument-free #[string_edge] marker for statically parseable spec traceability (quire-rs FR-051). Zero runtime dependencies."
