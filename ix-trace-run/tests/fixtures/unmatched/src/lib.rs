@@ -2,8 +2,15 @@
 
 use ix_trace_rs::trace;
 
-#[path = "../other/outside.rs"]
-mod outside;
+// A module a macro declares is not read from the sources, so its file's prefix
+// is unknown and its record stays unmatched.
+macro_rules! declare {
+    () => {
+        #[path = "../other/outside.rs"]
+        mod outside;
+    };
+}
+declare!();
 
 #[test]
 fn host() {

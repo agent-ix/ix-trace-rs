@@ -1,0 +1,162 @@
+//! The module path each source file of a target is declared under (FR-006).
+//!
+//! `#[path]` puts a file at a module path its own location does not spell, so
+//! the declarations are read from the target's root file downward, resolving
+//! each file as `rustc` does. Macros are not expanded: a file declared by one
+//! is absent here.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+use ix_trace_rs::implements;
+use syn::ext::IdentExt;
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Expr, ExprLit, Item, ItemMod, Lit, Meta, Token};
+
+/// Deeper declarations than this are not followed, which also ends a cycle of
+/// `#[path]` attributes.
+const DEPTH: usize = 64;
+
+/// The declared module paths of each file, the root file's being empty.
+pub(crate) type Declared = BTreeMap<PathBuf, BTreeSet<Vec<String>>>;
+
+/// Read the `mod` declarations reachable from `root_file`.
+#[implements("FR-006-AC-25")]
+pub(crate) fn declared(root_file: &Path) -> Declared {
+    let mut found = Declared::new();
+    let dir = root_file.parent().unwrap_or(Path::new("")).to_path_buf();
+    read(&lexical(root_file), &dir, &[], &mut found);
+    found
+}
+
+/// `path` with its `.` and `..` components resolved by name alone.
+pub(crate) fn lexical(path: &Path) -> PathBuf {
+    let mut out: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match (component, out.last()) {
+            (Component::CurDir, _) => {}
+            (Component::ParentDir, Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            // The parent of a root is the root.
+            (Component::ParentDir, Some(Component::RootDir)) => {}
+            _ => out.push(component),
+        }
+    }
+    out.iter().collect()
+}
+
+/// Record `file` under `prefix` and follow its declarations. `child_dir` is
+/// where its undecorated `mod name;` declarations are looked up.
+fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Declared) {
+    if prefix.len() > DEPTH {
+        return;
+    }
+    let Ok(source) = std::fs::read_to_string(file) else {
+        return;
+    };
+    if !found
+        .entry(file.to_path_buf())
+        .or_default()
+        .insert(prefix.to_vec())
+    {
+        return;
+    }
+    let Ok(parsed) = syn::parse_file(&source) else {
+        return;
+    };
+    let path_dir = file.parent().unwrap_or(Path::new(""));
+    items(&parsed.items, path_dir, child_dir, prefix, found);
+}
+
+/// Follow the modules of `items`. A `#[path]` among them is relative to
+/// `path_dir`, any other file to `child_dir`.
+fn items(
+    list: &[Item],
+    path_dir: &Path,
+    child_dir: &Path,
+    prefix: &[String],
+    found: &mut Declared,
+) {
+    for item in list {
+        let Item::Mod(module) = item else { continue };
+        module_item(module, path_dir, child_dir, prefix, found);
+    }
+}
+
+fn module_item(
+    module: &ItemMod,
+    path_dir: &Path,
+    child_dir: &Path,
+    prefix: &[String],
+    found: &mut Declared,
+) {
+    let name = module.ident.unraw().to_string();
+    let mut prefix = prefix.to_vec();
+    prefix.push(name.clone());
+    let paths = path_attributes(&module.attrs);
+    // Without a plain `#[path]` the conventional location is a candidate too: a
+    // `cfg_attr` path applies only under its condition.
+    let plain_path = module.attrs.iter().any(|a| a.path().is_ident("path"));
+
+    if let Some((_, inner)) = &module.content {
+        // `#[path]` on an inline module names the directory of its children.
+        let mut dirs: Vec<PathBuf> = paths.iter().map(|p| path_dir.join(p)).collect();
+        if !plain_path {
+            dirs.push(child_dir.join(&name));
+        }
+        for dir in dirs {
+            items(inner, &dir, &dir, &prefix, found);
+        }
+        return;
+    }
+
+    // A file named by `#[path]` looks its children up beside itself.
+    for path in &paths {
+        let file = lexical(&path_dir.join(path));
+        let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
+        read(&file, &dir, &prefix, found);
+    }
+    if !plain_path {
+        let dir = child_dir.join(&name);
+        read(
+            &lexical(&child_dir.join(format!("{name}.rs"))),
+            &dir,
+            &prefix,
+            found,
+        );
+        read(&lexical(&dir.join("mod.rs")), &dir, &prefix, found);
+    }
+}
+
+/// Every path the attributes give the module, `cfg_attr` ones included.
+fn path_attributes(attributes: &[Attribute]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for attribute in attributes {
+        if attribute.path().is_ident("cfg_attr") {
+            let inner = attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+            // The first argument is the condition.
+            paths.extend(inner.iter().flatten().skip(1).filter_map(path_value));
+        } else {
+            paths.extend(path_value(&attribute.meta));
+        }
+    }
+    paths
+}
+
+/// The string of a `path = "…"` attribute.
+fn path_value(meta: &Meta) -> Option<String> {
+    let Meta::NameValue(pair) = meta else {
+        return None;
+    };
+    if !pair.path.is_ident("path") {
+        return None;
+    }
+    match &pair.value {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(text),
+            ..
+        }) => Some(text.value()),
+        _ => None,
+    }
+}
