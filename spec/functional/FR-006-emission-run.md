@@ -96,20 +96,25 @@ emitter contract and the harness choice E-9 leaves to PLAT-333.
   or more further segments. No other test receives a record's ids (E-3).
 - **Reported symbol.** For each case that a record belongs to, the runner SHALL
   report, as `name` and `classname`, the file-relative chain the extractor reports: the libtest name with the module
-  prefix of the source file removed. The prefix of a file is derived from its
+  prefix of the source file removed. A file that the target's sources bring in with a `mod` declaration, `#[path]`
+  included, has the module path of that declaration as its prefix: the runner SHALL read the declarations from the
+  target's root file downward, resolving each file as `rustc` does, including `#[path]` on a module, on an inline
+  module and inside `cfg_attr`. Where a file is declared more than once, the longest declared prefix that begins the
+  libtest name applies. For a file the declarations do not reach (one declared by a macro expansion, or in a source
+  that cannot be read or parsed) the prefix is derived from its
   path relative to the directory of its target's root file (as `cargo` reports
   `src_path`): the root file itself, `lib.rs`, `main.rs` and `tests/x.rs` have an
   empty prefix; `foo/bar.rs` has `foo::bar`; `foo/mod.rs` has `foo`. A test in
   `mod tests` of `src/foo/bar.rs` has libtest name `foo::bar::tests::t` and
   reported name `tests::t`. A parametrized case reports its source function's
-  file-relative name. When a libtest name does not begin with its file's derived
-  prefix (for example under `#[path]`) the runner SHALL treat the record as
+  file-relative name. When a libtest name begins with neither a declared nor the derived
+  prefix of its file, the runner SHALL treat the record as
   unmatched (below) rather than guess. A record with the `test` flag clear that
   matches no listed test is ignored without a report. A case that no record
   belongs to is reported under its libtest name, with no `file` and no `trace`
   property; it carries no ids, so it needs no join to a declared symbol.
 - **File attribute.** Each `<testcase>` SHALL carry `file`, the record's `file!()`
-  value normalized to a repo-relative, `/`-separated path (on Windows the runner
+  value normalized to a repo-relative, `/`-separated path with its `.` and `..` components resolved (on Windows the runner
   converts `\` to `/` when it reads a record, so the value is the same on every
   platform; elsewhere `\` is part of a directory name and is kept),
   and one
@@ -151,7 +156,7 @@ emitter contract and the harness choice E-9 leaves to PLAT-333.
 | FR-006-AC-6 | Two tagged tests that run concurrently with distinct ids yield two cases whose properties hold only their own ids, each once. | Test |
 | FR-006-AC-7 | Every case of a tagged `#[rstest]` function written below `#[trace]` reports the source function's file-relative name and its ids, one failing case yields a failing entry for that symbol, and an untagged test in a module of the same name as a non-parametrized tagged function receives no `trace` property. | Test |
 | FR-006-AC-8 | When a test binary aborts inside one test, every listed test without a log line is re-run alone and appears in the result with an outcome; none is absent. | Test |
-| FR-006-AC-9 | A record that belongs to no listed test, including a `#[test]` declared inside a function body and a test whose libtest name does not begin with its file's derived prefix, is reported on stderr and makes the runner exit non-zero. | Test |
+| FR-006-AC-9 | A record that belongs to no listed test, including a `#[test]` declared inside a function body and a test whose libtest name begins with neither a declared nor the derived prefix of its file, is reported on stderr and makes the runner exit non-zero. | Test |
 | FR-006-AC-10 | A tagged `#[tokio::test]` yields one case with its ids and its outcome. | Test |
 | FR-006-AC-11 | A run leaves exactly one output file, which is not modified after it is first written, and its temporary log file is gone. | Test |
 | FR-006-AC-13 | Two records in one file with identical ids and identifiers `case_1` and `case_2` make the runner print a warning on stderr and not change its exit status; the warning is not required for `#[values]` matrices. | Test |
@@ -162,6 +167,7 @@ emitter contract and the harness choice E-9 leaves to PLAT-333.
 | FR-006-AC-18 | A binary with no trace section yields a stderr notice and no marks, and the run's exit status is that of its tests. | Test |
 | FR-006-AC-19 | A method `#[trace("X")] fn check` without a receiver and a free `#[test] fn check` in one module give two records with one libtest name: neither test receives `X`, and the ambiguity is reported with a non-zero exit. | Test |
 | FR-006-AC-24 | Stacked trace attributes on one function yield the sorted, deduplicated union of their ids in one JUnit case when the object symbols prove the same owner; distinct nested/associated definitions or missing owner symbols remain ambiguous and fail closed. A single multi-id record retains its declared ids on every supported platform; the MSVC PE fixture without private owner symbols explicitly refuses stacked marks. | Test |
+| FR-006-AC-25 | A tagged test in a file that a `#[path]` attribute brings in, from a crate root or a `tests/x/main.rs` root, from inside an inline module, under `cfg_attr`, and in a module that file itself declares, yields a case with its ids, a `name` with the declared module path removed and a `file` with no `..` component, and the run reports no unmatched record. | Test |
 | FR-006-AC-20 | A target declared `harness = false` is executed once with no libtest flag, produces no case, and its exit status is the run's contribution for it. | Test |
 | FR-006-AC-21 | A test argument that the binary's `--list` rejects produces a stderr error naming the argument and a non-zero exit, and no test of that binary is silently skipped. | Test |
 | FR-006-AC-22 | The executed test binary path equals the path the records were read from, including in a workspace where feature unification differs between invocations, and a binary built with `-C prefer-dynamic` finds its libraries. | Test |
