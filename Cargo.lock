@@ -90,6 +90,7 @@ dependencies = [
  "object",
  "rustc-demangle",
  "serde_json",
+ "syn",
  "tempfile",
  "thiserror",
  "toml 0.8.23",

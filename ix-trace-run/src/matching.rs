@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use ix_trace_rs::implements;
 
+use crate::modules::{self, lexical, Declared};
 use crate::registry::{slashed, Definition, Record};
 
 /// Where a test binary's sources live, as cargo reports them.
@@ -73,11 +74,16 @@ pub fn match_records(records: &[Record], listed: &[String], layout: &Layout) -> 
         }
     }
 
+    let declared = if candidates.is_empty() {
+        Declared::new()
+    } else {
+        modules::declared(&layout.root_file)
+    };
     let mut attached = vec![false; candidates.len()];
     let mut prefix_failed = vec![false; candidates.len()];
     let marks_of: Vec<Option<Mark>> = candidates
         .iter()
-        .map(|(name, record)| mark_of(name, record, layout))
+        .map(|(name, record)| mark_of(name, record, &declared, layout))
         .collect();
 
     for test in listed {
@@ -142,19 +148,40 @@ fn combine_same_definition(group: &[&Record]) -> Option<Record> {
 }
 
 /// The mark a record would give its tests, or `None` when its libtest name
-/// does not begin with the module prefix of its file.
-fn mark_of(libtest_name: &str, record: &Record, layout: &Layout) -> Option<Mark> {
-    let prefix = module_prefix(&record.file, layout)?;
-    let symbol = if prefix.is_empty() {
-        libtest_name
-    } else {
-        libtest_name.strip_prefix(&prefix)?.strip_prefix("::")?
-    };
+/// begins with neither a declared nor the derived module prefix of its file.
+#[implements("FR-006-AC-3", "FR-006-AC-25")]
+fn mark_of(
+    libtest_name: &str,
+    record: &Record,
+    declared: &Declared,
+    layout: &Layout,
+) -> Option<Mark> {
+    let path = lexical(&absolute(&record.file, &layout.workspace_root));
+    let declarations = declared.get(&path);
+    let source = declarations.and_then(|file| file.ambiguous_items.as_deref());
+    let symbol = declarations
+        .into_iter()
+        .flat_map(|file| &file.prefixes)
+        .filter_map(|prefix| below(libtest_name, &prefix.join("::")))
+        .min_by_key(|symbol| {
+            let absent = source.is_some_and(|items| !modules::defines(items, symbol));
+            (absent, symbol.len())
+        })
+        .or_else(|| below(libtest_name, &module_prefix(&record.file, layout)?))?;
     Some(Mark {
         symbol: symbol.to_owned(),
         file: normalize_file(&record.file, &layout.workspace_root),
         ids: record.ids.clone(),
     })
+}
+
+/// `libtest_name` below the module path `prefix`, if it is inside it.
+fn below<'a>(libtest_name: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_empty() {
+        Some(libtest_name)
+    } else {
+        libtest_name.strip_prefix(prefix)?.strip_prefix("::")
+    }
 }
 
 /// The module path of a source file: its path below the directory of the
@@ -196,8 +223,9 @@ fn absolute(file: &str, workspace_root: &Path) -> PathBuf {
 
 /// A repo-relative, `/`-separated form of a `file!()` value.
 #[must_use]
+#[implements("FR-006-AC-3", "FR-006-AC-25")]
 pub fn normalize_file(file: &str, workspace_root: &Path) -> String {
-    let path = absolute(file, workspace_root);
+    let path = lexical(&absolute(file, workspace_root));
     let relative = path.strip_prefix(workspace_root).unwrap_or(Path::new(file));
     let text = slashed(&relative.to_string_lossy());
     text.strip_prefix("./").unwrap_or(&text).to_owned()

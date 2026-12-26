@@ -265,3 +265,27 @@ fn nested_and_free_tests_with_identical_record_fields_remain_ambiguous() {
         run.xml
     );
 }
+
+#[trace("TC-023", "FR-006-AC-25")]
+#[test]
+fn tc023_a_path_included_module_keeps_its_marks() {
+    let run = runner("path_mod", &["--features", "emit"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        !run.stderr.contains("belongs to no listed test"),
+        "{}",
+        run.stderr
+    );
+    for (name, file, id) in [
+        ("off_tree", "other/outside.rs", "TC-500"),
+        ("nested::deeper", "other/outside.rs", "TC-501"),
+        ("from_an_included_file", "other/child.rs", "TC-502"),
+        ("inside_inline", "extra/inner.rs", "TC-503"),
+        ("under_cfg_attr", "other/switched.rs", "TC-504"),
+        ("a_regression", "tests/regression/numbers.rs", "TC-505"),
+    ] {
+        let c = case(&run.xml, name);
+        assert!(c.contains(&format!("value=\"{id}\"")), "{c}");
+        assert!(c.contains(&format!("file=\"{file}\"")), "{c}");
+    }
+}

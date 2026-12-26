@@ -6,6 +6,7 @@ pub mod cargo;
 pub mod junit;
 pub mod logfile;
 pub mod matching;
+mod modules;
 pub mod registry;
 pub mod run;
 
