@@ -36,6 +36,7 @@ pub(crate) fn declared(root_file: &Path) -> Declared {
 }
 
 /// `path` with its `.` and `..` components resolved by name alone.
+#[implements("FR-006-AC-25")]
 pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut out: Vec<Component<'_>> = Vec::new();
     for component in path.components() {
@@ -54,6 +55,7 @@ pub(crate) fn lexical(path: &Path) -> PathBuf {
 
 /// Record `file` under `prefix` and follow its declarations. `child_dir` is
 /// where its undecorated `mod name;` declarations are looked up.
+#[implements("FR-006-AC-25")]
 fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
     if prefix.len() > DEPTH || found.active.contains(file) {
         return;
@@ -80,6 +82,7 @@ fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
 
 /// Follow the modules of `items`. A `#[path]` among them is relative to
 /// `path_dir`, any other file to `child_dir`.
+#[implements("FR-006-AC-25")]
 fn items(list: &[Item], path_dir: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
     for item in list {
         let Item::Mod(module) = item else { continue };
@@ -87,6 +90,7 @@ fn items(list: &[Item], path_dir: &Path, child_dir: &Path, prefix: &[String], fo
     }
 }
 
+#[implements("FR-006-AC-25")]
 fn module_item(
     module: &ItemMod,
     path_dir: &Path,
@@ -133,6 +137,7 @@ fn module_item(
 }
 
 /// Every path the attributes give the module, `cfg_attr` ones included.
+#[implements("FR-006-AC-25")]
 fn path_attributes(attributes: &[Attribute]) -> Vec<String> {
     let mut paths = Vec::new();
     for attribute in attributes {
@@ -148,6 +153,7 @@ fn path_attributes(attributes: &[Attribute]) -> Vec<String> {
 }
 
 /// The string of a `path = "…"` attribute.
+#[implements("FR-006-AC-25")]
 fn path_value(meta: &Meta) -> Option<String> {
     let Meta::NameValue(pair) = meta else {
         return None;

@@ -220,6 +220,7 @@ fn absolute(file: &str, workspace_root: &Path) -> PathBuf {
 
 /// A repo-relative, `/`-separated form of a `file!()` value.
 #[must_use]
+#[implements("FR-006-AC-3", "FR-006-AC-25")]
 pub fn normalize_file(file: &str, workspace_root: &Path) -> String {
     let path = lexical(&absolute(file, workspace_root));
     let relative = path.strip_prefix(workspace_root).unwrap_or(Path::new(file));
