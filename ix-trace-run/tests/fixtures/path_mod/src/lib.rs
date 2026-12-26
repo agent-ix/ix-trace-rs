@@ -10,3 +10,11 @@ mod wrapper {
 
 #[cfg_attr(test, path = "../other/switched.rs")]
 mod platform;
+
+// A source walk sees both edges even though rustc disables them.
+#[cfg(any())]
+#[path = "lib.rs"]
+mod cycle_a;
+#[cfg(any())]
+#[path = "./lib.rs"]
+mod cycle_b;

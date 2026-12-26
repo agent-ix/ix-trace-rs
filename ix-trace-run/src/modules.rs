@@ -13,20 +13,26 @@ use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, ExprLit, Item, ItemMod, Lit, Meta, Token};
 
-/// Deeper declarations than this are not followed, which also ends a cycle of
-/// `#[path]` attributes.
+/// Bound recursion even when paths through symlinks keep changing.
 const DEPTH: usize = 64;
 
 /// The declared module paths of each file, the root file's being empty.
 pub(crate) type Declared = BTreeMap<PathBuf, BTreeSet<Vec<String>>>;
 
+#[derive(Default)]
+struct Walk {
+    declared: Declared,
+    // Disabled cfg branches may form cycles. Keep sibling aliases independent.
+    active: BTreeSet<PathBuf>,
+}
+
 /// Read the `mod` declarations reachable from `root_file`.
 #[implements("FR-006-AC-25")]
 pub(crate) fn declared(root_file: &Path) -> Declared {
-    let mut found = Declared::new();
+    let mut found = Walk::default();
     let dir = root_file.parent().unwrap_or(Path::new("")).to_path_buf();
     read(&lexical(root_file), &dir, &[], &mut found);
-    found
+    found.declared
 }
 
 /// `path` with its `.` and `..` components resolved by name alone.
@@ -48,14 +54,15 @@ pub(crate) fn lexical(path: &Path) -> PathBuf {
 
 /// Record `file` under `prefix` and follow its declarations. `child_dir` is
 /// where its undecorated `mod name;` declarations are looked up.
-fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Declared) {
-    if prefix.len() > DEPTH {
+fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
+    if prefix.len() > DEPTH || found.active.contains(file) {
         return;
     }
     let Ok(source) = std::fs::read_to_string(file) else {
         return;
     };
     if !found
+        .declared
         .entry(file.to_path_buf())
         .or_default()
         .insert(prefix.to_vec())
@@ -66,18 +73,14 @@ fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Declared) 
         return;
     };
     let path_dir = file.parent().unwrap_or(Path::new(""));
+    found.active.insert(file.to_path_buf());
     items(&parsed.items, path_dir, child_dir, prefix, found);
+    found.active.remove(file);
 }
 
 /// Follow the modules of `items`. A `#[path]` among them is relative to
 /// `path_dir`, any other file to `child_dir`.
-fn items(
-    list: &[Item],
-    path_dir: &Path,
-    child_dir: &Path,
-    prefix: &[String],
-    found: &mut Declared,
-) {
+fn items(list: &[Item], path_dir: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
     for item in list {
         let Item::Mod(module) = item else { continue };
         module_item(module, path_dir, child_dir, prefix, found);
@@ -89,7 +92,7 @@ fn module_item(
     path_dir: &Path,
     child_dir: &Path,
     prefix: &[String],
-    found: &mut Declared,
+    found: &mut Walk,
 ) {
     let name = module.ident.unraw().to_string();
     let mut prefix = prefix.to_vec();
