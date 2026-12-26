@@ -17,7 +17,14 @@ use syn::{Attribute, Expr, ExprLit, Item, ItemMod, Lit, Meta, Token};
 const DEPTH: usize = 64;
 
 /// The declared module paths of each file, the root file's being empty.
-pub(crate) type Declared = BTreeMap<PathBuf, BTreeSet<Vec<String>>>;
+pub(crate) type Declared = BTreeMap<PathBuf, FileModules>;
+
+#[derive(Default)]
+pub(crate) struct FileModules {
+    pub(crate) prefixes: BTreeSet<Vec<String>>,
+    // Keep the syntax tree only for files with competing declarations.
+    pub(crate) ambiguous_items: Option<Vec<Item>>,
+}
 
 #[derive(Default)]
 struct Walk {
@@ -63,14 +70,11 @@ fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
     let Ok(source) = std::fs::read_to_string(file) else {
         return;
     };
-    if !found
-        .declared
-        .entry(file.to_path_buf())
-        .or_default()
-        .insert(prefix.to_vec())
-    {
+    let entry = found.declared.entry(file.to_path_buf()).or_default();
+    if !entry.prefixes.insert(prefix.to_vec()) {
         return;
     }
+    let ambiguous = entry.prefixes.len() > 1;
     let Ok(parsed) = syn::parse_file(&source) else {
         return;
     };
@@ -78,6 +82,13 @@ fn read(file: &Path, child_dir: &Path, prefix: &[String], found: &mut Walk) {
     found.active.insert(file.to_path_buf());
     items(&parsed.items, path_dir, child_dir, prefix, found);
     found.active.remove(file);
+    if ambiguous {
+        found
+            .declared
+            .entry(file.to_path_buf())
+            .or_default()
+            .ambiguous_items = Some(parsed.items);
+    }
 }
 
 /// Follow the modules of `items`. A `#[path]` among them is relative to
@@ -141,15 +152,38 @@ fn module_item(
 fn path_attributes(attributes: &[Attribute]) -> Vec<String> {
     let mut paths = Vec::new();
     for attribute in attributes {
-        if attribute.path().is_ident("cfg_attr") {
-            let inner = attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
-            // The first argument is the condition.
-            paths.extend(inner.iter().flatten().skip(1).filter_map(path_value));
-        } else {
-            paths.extend(path_value(&attribute.meta));
-        }
+        collect_paths(&attribute.meta, &mut paths);
     }
     paths
+}
+
+#[implements("FR-006-AC-25")]
+fn collect_paths(meta: &Meta, paths: &mut Vec<String>) {
+    if let Meta::List(list) = meta {
+        if list.path.is_ident("cfg_attr") {
+            let inner = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+            for attr in inner.iter().flatten().skip(1) {
+                collect_paths(attr, paths);
+            }
+        }
+    } else {
+        paths.extend(path_value(meta));
+    }
+}
+
+/// A disabled alias can share the start of a real test name. Prefer a
+/// remainder that the file actually declares, including inline modules.
+#[implements("FR-006-AC-25")]
+pub(crate) fn defines(items: &[Item], symbol: &str) -> bool {
+    match symbol.split_once("::") {
+        Some((head, rest)) => items.iter().any(|item| {
+            matches!(item, Item::Mod(m) if m.ident.unraw() == head
+                && m.content.as_ref().is_some_and(|(_, inner)| defines(inner, rest)))
+        }),
+        None => items
+            .iter()
+            .any(|item| matches!(item, Item::Fn(f) if f.sig.ident.unraw() == symbol)),
+    }
 }
 
 /// The string of a `path = "…"` attribute.

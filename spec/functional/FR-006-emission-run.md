@@ -99,8 +99,9 @@ emitter contract and the harness choice E-9 leaves to PLAT-333.
   prefix of the source file removed. A file that the target's sources bring in with a `mod` declaration, `#[path]`
   included, has the module path of that declaration as its prefix: the runner SHALL read the declarations from the
   target's root file downward, resolving each file as `rustc` does, including `#[path]` on a module, on an inline
-  module and inside `cfg_attr`. Where a file is declared more than once, the longest declared prefix that begins the
-  libtest name applies. For a file the declarations do not reach (one declared by a macro expansion, or in a source
+  module and inside nested `cfg_attr`. When several declarations match the start of the libtest name, prefer
+  prefixes leaving a function declared in the file, then the longest matching prefix. This keeps a disabled
+  alias from hiding an inline module. For a file the declarations do not reach (one declared by a macro expansion, or in a source
   that cannot be read or parsed) the prefix is derived from its
   path relative to the directory of its target's root file (as `cargo` reports
   `src_path`): the root file itself, `lib.rs`, `main.rs` and `tests/x.rs` have an

@@ -157,13 +157,16 @@ fn mark_of(
     layout: &Layout,
 ) -> Option<Mark> {
     let path = lexical(&absolute(&record.file, &layout.workspace_root));
-    // The longest declared prefix leaves the shortest symbol.
-    let symbol = declared
-        .get(&path)
+    let declarations = declared.get(&path);
+    let source = declarations.and_then(|file| file.ambiguous_items.as_deref());
+    let symbol = declarations
         .into_iter()
-        .flatten()
+        .flat_map(|file| &file.prefixes)
         .filter_map(|prefix| below(libtest_name, &prefix.join("::")))
-        .min_by_key(|symbol| symbol.len())
+        .min_by_key(|symbol| {
+            let absent = source.is_some_and(|items| !modules::defines(items, symbol));
+            (absent, symbol.len())
+        })
         .or_else(|| below(libtest_name, &module_prefix(&record.file, layout)?))?;
     Some(Mark {
         symbol: symbol.to_owned(),
